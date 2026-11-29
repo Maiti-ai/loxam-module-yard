@@ -63,7 +63,14 @@ export async function listModuleSummaries(): Promise<ModuleSummary[]> {
         lastMovedAt: lastMoveById.get(row.module_id as string) ?? row.located_at ?? null,
       };
     })
-    .sort((a, b) => a.moduleNumber.localeCompare(b.moduleNumber, undefined, {numeric: true}));
+    .sort((a, b) => {
+      const aMissing = a.location ? 1 : 0;
+      const bMissing = b.location ? 1 : 0;
+      return (
+        aMissing - bMissing ||
+        a.moduleNumber.localeCompare(b.moduleNumber, undefined, {numeric: true})
+      );
+    });
 }
 
 export async function getModuleByNumber(moduleNumber: string): Promise<ModuleSummary | null> {

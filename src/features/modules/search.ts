@@ -1,9 +1,18 @@
 import type {ModuleSummary} from "@/features/yard-locations/types";
 
+function compareModulesForInventory(a: ModuleSummary, b: ModuleSummary) {
+  const aMissing = a.location ? 1 : 0;
+  const bMissing = b.location ? 1 : 0;
+  return (
+    aMissing - bMissing ||
+    a.moduleNumber.localeCompare(b.moduleNumber, undefined, {numeric: true})
+  );
+}
+
 export function searchModules(modules: ModuleSummary[], query: string) {
   const needle = query.trim().toLowerCase();
   if (!needle) {
-    return modules;
+    return [...modules].sort(compareModulesForInventory);
   }
 
   const scored = modules
@@ -37,7 +46,7 @@ export function searchModules(modules: ModuleSummary[], query: string) {
     .filter((item) => item.score > 0)
     .sort(
       (a, b) =>
-        b.score - a.score || a.module.moduleNumber.localeCompare(b.module.moduleNumber),
+        b.score - a.score || compareModulesForInventory(a.module, b.module),
     );
 
   return scored.map((item) => item.module);
