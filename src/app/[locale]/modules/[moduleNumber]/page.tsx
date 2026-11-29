@@ -73,7 +73,9 @@ export default async function ModuleDetailPage({
       ? t("dispatch.ship")
       : flow.kind === "on_rent"
         ? t("dispatch.return")
-        : t("module.move");
+        : yardModule.location
+          ? t("module.move")
+          : t("module.setLocation");
 
   return (
     <section className="mx-auto max-w-xl space-y-5 px-4 py-8">
