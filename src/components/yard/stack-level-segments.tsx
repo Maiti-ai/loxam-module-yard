@@ -4,6 +4,7 @@ import {YARD_MAP_FR} from "@/config/yard-geometry";
 import {formatLevelCode} from "@/lib/format";
 import type {DispatchLevelReservationSummary, DispatchReservationSummary} from "@/features/dispatch/types";
 import {
+  isLevelClickable,
   STACK_LEVELS_BOTTOM_UP,
   STACK_LEVEL_NUMBER,
   type StackOccupancyCell,
@@ -14,6 +15,7 @@ import type {StackLevel} from "@/types/database";
 function segmentFill(
   occupant: Occupant | null,
   reservation?: DispatchLevelReservationSummary | DispatchReservationSummary,
+  clickable = true,
 ) {
   if (occupant) {
     if (occupant.status === "RENTED") {
@@ -24,7 +26,7 @@ function segmentFill(
   if (reservation) {
     return "#d97706";
   }
-  return "#1f8a4c";
+  return clickable ? "#1f8a4c" : "#9aa396";
 }
 
 function segmentTitle(
@@ -84,6 +86,9 @@ export function StackLevelSegments({
     const cell = levels.find((item) => item.level === level);
     const occupant = cell?.occupant ?? null;
     const reservation = cell?.reservation ?? positionReservation;
+    const clickable =
+      levelSelectable &&
+      isLevelClickable(levels, level, {maxStackLevels});
     const ring =
       selectedLevel === level || highlightLevel === level ? "#c41e3a" : "transparent";
     return (
@@ -93,14 +98,14 @@ export function StackLevelSegments({
           y={y}
           width={width}
           height={height}
-          fill={segmentFill(occupant, reservation)}
+          fill={segmentFill(occupant, reservation, clickable)}
           stroke={ring !== "transparent" ? ring : "#161616"}
           strokeWidth={ring !== "transparent" ? 3 : 2}
           strokeOpacity={ring !== "transparent" ? 1 : 0.22}
           rx={1.4}
-          className={levelSelectable ? "yard-pos-hit" : undefined}
+          className={clickable ? "yard-pos-hit" : undefined}
           onClick={
-            levelSelectable
+            clickable
               ? (event) => {
                   event.stopPropagation();
                   onSelectLevel?.(level);
@@ -120,6 +125,9 @@ export function StackLevelSegments({
         const cell = levels.find((item) => item.level === level);
         const occupant = cell?.occupant ?? null;
         const reservation = cell?.reservation;
+        const clickable =
+          levelSelectable &&
+          isLevelClickable(levels, level, {maxStackLevels});
         const segX = x + index * (segmentWidth + gap);
         const selected = selectedLevel === level;
         const highlighted = highlightLevel === level;
@@ -128,7 +136,7 @@ export function StackLevelSegments({
 
         return (
           <g key={level}>
-            {levelSelectable ? (
+            {clickable ? (
               <rect
                 x={segX - 0.5}
                 y={y - 0.5}
@@ -147,7 +155,7 @@ export function StackLevelSegments({
               y={y}
               width={segmentWidth}
               height={height}
-              fill={segmentFill(occupant, reservation)}
+              fill={segmentFill(occupant, reservation, clickable)}
               stroke={ring}
               strokeWidth={ringWidth}
               strokeOpacity={selected || highlighted ? 1 : 0.22}

@@ -147,6 +147,10 @@ export type LevelDestinationChoice =
   | {ok: true; level: StackLevel}
   | {ok: false; reason: "full" | "unconfigured" | "occupied" | "floating"};
 
+export type PlacementLevelChoice =
+  | {ok: true; level: StackLevel; reassigned: boolean}
+  | {ok: false; reason: "full" | "unconfigured" | "occupied"};
+
 /** Validates a specific tapped stack level (no auto first-free). */
 export function levelDestinationChoice(
   levels: StackOccupancyCell[],
@@ -184,6 +188,58 @@ export function levelDestinationChoice(
   }
 
   return {ok: true, level: preferredLevel};
+}
+
+/**
+ * Resolve a map tap to a placeable level using live occupancy only.
+ * Empty higher levels stay clickable for inventaris UX; if the tap would
+ * float, we fall back to the first free bottom-up level (same as the server).
+ */
+export function resolvePlacementLevel(
+  levels: StackOccupancyCell[],
+  preferredLevel: StackLevel | null | undefined,
+  options?: StackRuleOptions,
+): PlacementLevelChoice {
+  if (levels.length === 0) {
+    return {ok: false, reason: "unconfigured"};
+  }
+
+  if (preferredLevel) {
+    const exact = levelDestinationChoice(levels, preferredLevel, options);
+    if (exact.ok) {
+      return {ok: true, level: exact.level, reassigned: false};
+    }
+    if (exact.reason === "occupied" || exact.reason === "full" || exact.reason === "unconfigured") {
+      return {ok: false, reason: exact.reason};
+    }
+  }
+
+  const level = firstFreeLevel(levels, options);
+  if (!level) {
+    return {ok: false, reason: "full"};
+  }
+  return {
+    ok: true,
+    level,
+    reassigned: Boolean(preferredLevel && preferredLevel !== level),
+  };
+}
+
+/** Empty levels are clickable; occupied levels are not. */
+export function isLevelClickable(
+  levels: StackOccupancyCell[],
+  level: StackLevel,
+  options?: StackRuleOptions,
+) {
+  const maxStackLevels = resolveMaxStackLevels(options);
+  if (!stackLevelsForHeight(maxStackLevels).includes(level)) {
+    return false;
+  }
+  const target = cellFor(levels, level);
+  if (!target) {
+    return false;
+  }
+  return !occupantId(target, options?.ignoreModuleId);
 }
 
 export type DestinationChoice =

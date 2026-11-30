@@ -5,7 +5,7 @@ import {getCurrentProfile} from "@/features/auth";
 import {roleCan} from "@/features/roles";
 import {isProductionBlock} from "@/config/yard";
 import {getDispatchModuleFlow} from "@/features/dispatch/queries";
-import {firstFreeLevel} from "@/features/yard-locations/stacking";
+import {resolvePlacementLevel} from "@/features/yard-locations/stacking";
 import {
   findBlockCodeForPosition,
   findLocationBySlot,
@@ -156,15 +156,16 @@ async function assignInApp(
     }));
 
     const blockCode = findBlockCodeForPosition(snapshot, positionId);
-    const assignedLevel = firstFreeLevel(levels, {
+    const choice = resolvePlacementLevel(levels, preferredLevel, {
       ignoreModuleId: moduleId,
       maxStackLevels: maxStackLevelsForBlock(blockCode ?? ""),
+      blockCode: blockCode ?? undefined,
     });
-    if (!assignedLevel) {
-      return {ok: false, code: "POSITION_FULL"};
+    if (!choice.ok) {
+      return {ok: false, code: choice.reason === "occupied" ? "SLOT_OCCUPIED" : "POSITION_FULL"};
     }
 
-    const chosen = slots.find((slot) => slot.level === assignedLevel);
+    const chosen = slots.find((slot) => slot.level === choice.level);
     if (!chosen) {
       return {ok: false, code: "SLOT_MISSING"};
     }
@@ -200,7 +201,7 @@ async function assignInApp(
     return {
       ok: true,
       location,
-      reassigned: Boolean(preferredLevel && preferredLevel !== assignedLevel),
+      reassigned: choice.reassigned,
     };
   }
 
