@@ -15,8 +15,8 @@ import {
 } from "@/features/dispatch/location-status";
 import type {DispatchAssignment} from "@/features/dispatch/types";
 import {
-  levelDestinationChoice,
   resolveMaxStackLevels,
+  resolvePlacementLevel,
 } from "@/features/yard-locations/stacking";
 import {formatCompactLocation, formatLevelLabel} from "@/lib/format";
 import type {
@@ -73,20 +73,16 @@ export function ReturnInstruction({
     if (maxLevels > 1 && !preferredLevel) {
       return;
     }
-    const choice = preferredLevel
-      ? levelDestinationChoice(item.levels, preferredLevel, stackOptions)
-      : levelDestinationChoice(item.levels, "GROUND", stackOptions);
+    const choice = resolvePlacementLevel(item.levels, preferredLevel ?? "GROUND", stackOptions);
     if (!choice.ok) {
       setPosition(null);
       setLevel(null);
       setError(
         choice.reason === "occupied"
           ? t("errors.SLOT_OCCUPIED")
-          : choice.reason === "floating"
+          : choice.reason === "full"
             ? t("errors.POSITION_FULL")
-            : choice.reason === "full"
-              ? t("errors.POSITION_FULL")
-              : t("errors.SLOT_MISSING"),
+            : t("errors.SLOT_MISSING"),
       );
       return;
     }

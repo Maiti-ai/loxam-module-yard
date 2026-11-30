@@ -15,8 +15,8 @@ import {
 } from "@/features/yard-locations/resolve-position";
 import {
   hasInconsistentStack,
-  levelDestinationChoice,
   resolveMaxStackLevels,
+  resolvePlacementLevel,
 } from "@/features/yard-locations/stacking";
 import {formatCompactLocation, formatLevelLabel, formatPositionCode, formatRowCode} from "@/lib/format";
 import type {
@@ -133,22 +133,19 @@ export function MoveWizard({
     if (maxLevels > 1 && !preferredLevel) {
       return;
     }
-    const choice = preferredLevel
-      ? levelDestinationChoice(target.levels, preferredLevel, stackOptions)
-      : levelDestinationChoice(target.levels, "GROUND", stackOptions);
+    const choice = resolvePlacementLevel(target.levels, preferredLevel ?? "GROUND", stackOptions);
     if (!choice.ok) {
       setPosition(null);
       setLevel(null);
       setClickedPositionId(null);
-      setClickedPositionId(null);
       setClickedLevel(null);
       setStep("position");
-      if (choice.reason === "full" || choice.reason === "occupied") {
+      if (choice.reason === "full") {
         setPositionFull(true);
-        setError(choice.reason === "occupied" ? t("errors.SLOT_OCCUPIED") : null);
-      } else if (choice.reason === "floating") {
+        setError(null);
+      } else if (choice.reason === "occupied") {
         setPositionFull(false);
-        setError(t("errors.POSITION_FULL"));
+        setError(t("errors.SLOT_OCCUPIED"));
       } else {
         setPositionFull(false);
         setError(t("errors.SLOT_MISSING"));
@@ -160,7 +157,6 @@ export function MoveWizard({
       setPosition(null);
       setLevel(null);
       setClickedPositionId(null);
-      setClickedPositionId(null);
       setClickedLevel(null);
       setPositionFull(false);
       setError(t("errors.SLOT_MISSING"));
@@ -169,6 +165,7 @@ export function MoveWizard({
     }
     setPositionFull(false);
     setError(null);
+    setReassigned(choice.reassigned);
     setClickedPositionId(item.id);
     setClickedLevel(choice.level);
     setPosition(target);
@@ -204,6 +201,7 @@ export function MoveWizard({
     setReassigned(Boolean(result.reassigned));
     setToLocation(result.location);
     setStep("success");
+    router.refresh();
   }
 
   if (step === "success" && toLocation) {
