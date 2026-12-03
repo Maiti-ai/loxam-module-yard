@@ -67,13 +67,19 @@ export default async function ModuleDetailPage({
   const canMove = roleCan(profile.role, "moveModules");
   const canPhotos = roleCan(profile.role, "managePhotos");
   const assignment =
-    flow.kind === "none" ? null : "assignment" in flow ? flow.assignment : null;
+    flow.kind === "none"
+      ? null
+      : "assignment" in flow
+        ? flow.assignment
+        : null;
   const actionLabel =
-    flow.kind === "ready_to_ship"
-      ? t("dispatch.ship")
-      : flow.kind === "on_rent"
-        ? t("dispatch.return")
-        : t("module.move");
+    flow.kind === "yard_departure"
+      ? t("dispatch.yardDeparture")
+      : flow.kind === "ready_to_ship"
+        ? t("dispatch.ship")
+        : flow.kind === "on_rent"
+          ? t("dispatch.return")
+          : t("module.move");
 
   return (
     <section className="mx-auto max-w-xl space-y-5 px-4 py-8">

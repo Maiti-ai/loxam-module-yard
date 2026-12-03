@@ -588,23 +588,33 @@ export async function getDispatchModuleFlow(moduleId: string): Promise<DispatchM
         .maybeSingle()
     ).data;
 
-  if (!slot) {
-    return {kind: "none"};
-  }
-
-  const assignment = await assignmentFromSlot({moduleId, slot});
-  if (!assignment) {
-    return {kind: "none"};
-  }
-
   const {data: location} = await supabase
     .from("module_location_view")
     .select("block_code")
     .eq("module_id", moduleId)
     .maybeSingle();
+
+  if (!slot) {
+    if (location?.block_code === "A") {
+      return {kind: "yard_departure", assignment: null};
+    }
+    return {kind: "none"};
+  }
+
+  const assignment = await assignmentFromSlot({moduleId, slot});
+  if (!assignment) {
+    if (location?.block_code === "A") {
+      return {kind: "yard_departure", assignment: null};
+    }
+    return {kind: "none"};
+  }
+
   const kind = dispatchFlowKindFromLocation(location?.block_code, slot.status);
   if (kind === "none") {
     return {kind: "none"};
+  }
+  if (kind === "yard_departure") {
+    return {kind, assignment};
   }
   return {kind, assignment};
 }

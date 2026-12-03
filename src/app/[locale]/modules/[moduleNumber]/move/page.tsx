@@ -4,6 +4,7 @@ import {PlacementInstruction} from "@/components/dispatch/placement-instruction"
 import {ReturnInstruction} from "@/components/dispatch/return-instruction";
 import {ShipInstruction} from "@/components/dispatch/ship-instruction";
 import {ToProductionMove} from "@/components/dispatch/to-production-move";
+import {YardDeparture} from "@/components/dispatch/yard-departure";
 import {ErrorState} from "@/components/ui/page-state";
 import {requireUser} from "@/features/auth/guard";
 import {getDispatchModuleFlow} from "@/features/dispatch/queries";
@@ -70,7 +71,9 @@ export default async function MoveModulePage({
 
   return (
     <section className="mx-auto w-full max-w-[2400px] px-3 py-6 sm:px-4">
-      {flow.kind === "to_production" ? (
+      {flow.kind === "yard_departure" ? (
+        <YardDeparture module={yardModule} assignment={flow.assignment} />
+      ) : flow.kind === "to_production" ? (
         <ToProductionMove module={yardModule} snapshot={snapshot} assignment={flow.assignment} />
       ) : flow.kind === "ready_for_dispatch" ? (
         <PlacementInstruction module={yardModule} assignment={flow.assignment} snapshot={snapshot} />

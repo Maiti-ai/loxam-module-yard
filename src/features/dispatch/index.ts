@@ -4,8 +4,15 @@ export {
   cancelDispatchDossierAction,
   confirmDispatchPlacementAction,
   shipDispatchModuleAction,
+  shipYardDepartureAction,
   returnDispatchModuleAction,
 } from "./actions";
+export {
+  normalizeZaaknummer,
+  isYardDepartureBlock,
+  canOfferRegularYardMove,
+  shouldShowYardDepartureAction,
+} from "./yard-departure";
 export {
   listDispatchDossiers,
   getDispatchDossier,

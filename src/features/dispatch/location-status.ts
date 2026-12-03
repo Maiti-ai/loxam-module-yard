@@ -50,6 +50,7 @@ export type DispatchFlowKind =
   | "to_production"
   | "ready_for_dispatch"
   | "ready_to_ship"
+  | "yard_departure"
   | "on_rent"
   | "returned";
 
@@ -63,8 +64,9 @@ export function dispatchFlowKindFromLocation(
   if (slotStatus === "RETURNED") {
     return "returned";
   }
-  if (slotStatus === "PLACED" || blockCode === "A") {
-    return "ready_to_ship";
+  // Phase: any module physically in A only offers Vertrek werf.
+  if (blockCode === "A" || slotStatus === "PLACED") {
+    return "yard_departure";
   }
   if (blockCode === "F") {
     return "ready_for_dispatch";
