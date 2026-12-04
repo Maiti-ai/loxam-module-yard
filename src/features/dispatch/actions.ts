@@ -224,6 +224,62 @@ export async function shipDispatchModuleAction(
   };
 }
 
+export async function shipYardDepartureAction(
+  moduleId: string,
+  dossierNumber: string,
+): Promise<
+  ActionResult<{
+    shippedCount: number;
+    totalModules: number;
+    status: string;
+    dossierId: string;
+    dossierNumber: string;
+    createdDossier: boolean;
+  }>
+> {
+  const profile = await getCurrentProfile();
+  if (!profile) {
+    return authResult();
+  }
+  if (!roleCan(profile.role, "moveModules")) {
+    return forbiddenResult();
+  }
+
+  const trimmed = dossierNumber.trim();
+  if (!trimmed) {
+    return {ok: false, code: "DISPATCH_INCOMPLETE"};
+  }
+
+  const supabase = await createClient();
+  const rpc = await supabase.rpc("ship_yard_departure", {
+    p_module_id: moduleId,
+    p_dossier_number: trimmed,
+  });
+  if (rpc.error) {
+    console.error("YARD_DEPARTURE_RPC_ERROR", {
+      event: "YARD_DEPARTURE_RPC_ERROR",
+      dbCode: rpc.error.code ?? null,
+      dbMessage: rpc.error.message ?? null,
+    });
+    return {ok: false, code: "DISPATCH_FAILED"};
+  }
+  const payload = asDispatchRpc(rpc.data);
+  if (!payload?.ok || !payload.dossier_id) {
+    return {ok: false, code: asDispatchErrorCode(payload?.error_code)};
+  }
+
+  revalidatePath("/", "layout");
+  return {
+    ok: true,
+    shippedCount: payload.shipped_count ?? 0,
+    totalModules: payload.total_modules ?? 0,
+    status: payload.status ?? "SHIPPED",
+    dossierId: payload.dossier_id,
+    dossierNumber: payload.dossier_number ?? trimmed,
+    createdDossier: Boolean(payload.created_dossier),
+  };
+}
+
 export async function returnDispatchModuleAction(
   moduleId: string,
   positionId: string,

@@ -588,6 +588,23 @@ export async function getDispatchModuleFlow(moduleId: string): Promise<DispatchM
         .maybeSingle()
     ).data;
 
+  const {data: location} = await supabase
+    .from("module_location_view")
+    .select("block_code")
+    .eq("module_id", moduleId)
+    .maybeSingle();
+
+  const blockCode = location?.block_code ?? null;
+
+  // Zone A: Vertrek werf only. Ignore RETURNED history for this path.
+  if (blockCode === "A") {
+    if (slot && slot.status !== "RETURNED" && slot.status !== "SHIPPED") {
+      const assignment = await assignmentFromSlot({moduleId, slot});
+      return {kind: "yard_departure", assignment};
+    }
+    return {kind: "yard_departure", assignment: null};
+  }
+
   if (!slot) {
     return {kind: "none"};
   }
@@ -597,14 +614,12 @@ export async function getDispatchModuleFlow(moduleId: string): Promise<DispatchM
     return {kind: "none"};
   }
 
-  const {data: location} = await supabase
-    .from("module_location_view")
-    .select("block_code")
-    .eq("module_id", moduleId)
-    .maybeSingle();
-  const kind = dispatchFlowKindFromLocation(location?.block_code, slot.status);
+  const kind = dispatchFlowKindFromLocation(blockCode, slot.status);
   if (kind === "none") {
     return {kind: "none"};
+  }
+  if (kind === "yard_departure") {
+    return {kind, assignment};
   }
   return {kind, assignment};
 }

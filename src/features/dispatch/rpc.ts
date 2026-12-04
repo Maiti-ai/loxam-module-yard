@@ -21,6 +21,7 @@ export type DispatchRpcPayload = {
   row_code?: string;
   position_code?: string;
   unchanged?: boolean;
+  created_dossier?: boolean;
 };
 
 export function asDispatchRpc(value: Json | null): DispatchRpcPayload | null {

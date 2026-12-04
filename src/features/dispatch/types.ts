@@ -94,5 +94,6 @@ export type DispatchModuleFlow =
   | {kind: "to_production"; assignment: DispatchAssignment}
   | {kind: "ready_for_dispatch"; assignment: DispatchAssignment}
   | {kind: "ready_to_ship"; assignment: DispatchAssignment}
+  | {kind: "yard_departure"; assignment: DispatchAssignment | null}
   | {kind: "on_rent"; assignment: DispatchAssignment}
   | {kind: "returned"; assignment: DispatchAssignment};

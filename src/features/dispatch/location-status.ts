@@ -50,6 +50,7 @@ export type DispatchFlowKind =
   | "to_production"
   | "ready_for_dispatch"
   | "ready_to_ship"
+  | "yard_departure"
   | "on_rent"
   | "returned";
 
@@ -60,11 +61,12 @@ export function dispatchFlowKindFromLocation(
   if (slotStatus === "SHIPPED") {
     return "on_rent";
   }
+  // Physical block A always wins over RETURNED history: Vertrek werf only.
+  if (blockCode === "A" || slotStatus === "PLACED") {
+    return "yard_departure";
+  }
   if (slotStatus === "RETURNED") {
     return "returned";
-  }
-  if (slotStatus === "PLACED" || blockCode === "A") {
-    return "ready_to_ship";
   }
   if (blockCode === "F") {
     return "ready_for_dispatch";

@@ -745,6 +745,10 @@ export type Database = {
         Args: {p_module_id: string};
         Returns: Json;
       };
+      ship_yard_departure: {
+        Args: {p_module_id: string; p_dossier_number: string};
+        Returns: Json;
+      };
       return_dispatch_module: {
         Args: {
           p_module_id: string;

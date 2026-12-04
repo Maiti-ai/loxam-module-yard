@@ -30,11 +30,13 @@ describe("dispatch location-derived production status", () => {
     );
   });
 
-  it("routes dossier modules through F placement, ship, and on-rent return", () => {
+  it("routes dossier modules through F placement, zone-A departure, and on-rent return", () => {
     assert.equal(dispatchFlowKindFromLocation("C"), "to_production");
     assert.equal(dispatchFlowKindFromLocation("F"), "ready_for_dispatch");
-    assert.equal(dispatchFlowKindFromLocation("A"), "ready_to_ship");
-    assert.equal(dispatchFlowKindFromLocation("A", "PLACED"), "ready_to_ship");
+    assert.equal(dispatchFlowKindFromLocation("A"), "yard_departure");
+    assert.equal(dispatchFlowKindFromLocation("A", "PLACED"), "yard_departure");
+    assert.equal(dispatchFlowKindFromLocation("A", "RETURNED"), "yard_departure");
+    assert.equal(dispatchFlowKindFromLocation("A", "ASSIGNED"), "yard_departure");
     assert.equal(dispatchFlowKindFromLocation(null, "SHIPPED"), "on_rent");
     assert.equal(dispatchFlowKindFromLocation("D", "RETURNED"), "returned");
   });
