@@ -61,12 +61,12 @@ export function dispatchFlowKindFromLocation(
   if (slotStatus === "SHIPPED") {
     return "on_rent";
   }
-  if (slotStatus === "RETURNED") {
-    return "returned";
-  }
-  // Phase: any module physically in A only offers Vertrek werf.
+  // Physical block A always wins over RETURNED history: Vertrek werf only.
   if (blockCode === "A" || slotStatus === "PLACED") {
     return "yard_departure";
+  }
+  if (slotStatus === "RETURNED") {
+    return "returned";
   }
   if (blockCode === "F") {
     return "ready_for_dispatch";

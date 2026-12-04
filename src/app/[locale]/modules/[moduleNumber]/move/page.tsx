@@ -68,11 +68,13 @@ export default async function MoveModulePage({
   }
 
   const {yardModule, snapshot, flow} = loaded.data;
+  const inZoneA = yardModule.location?.blockCode.trim().toUpperCase() === "A";
+  const yardDepartureAssignment = flow.kind === "yard_departure" ? flow.assignment : null;
 
   return (
     <section className="mx-auto w-full max-w-[2400px] px-3 py-6 sm:px-4">
-      {flow.kind === "yard_departure" ? (
-        <YardDeparture module={yardModule} assignment={flow.assignment} />
+      {inZoneA || flow.kind === "yard_departure" ? (
+        <YardDeparture module={yardModule} assignment={yardDepartureAssignment} />
       ) : flow.kind === "to_production" ? (
         <ToProductionMove module={yardModule} snapshot={snapshot} assignment={flow.assignment} />
       ) : flow.kind === "ready_for_dispatch" ? (

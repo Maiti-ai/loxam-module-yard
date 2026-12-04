@@ -594,22 +594,27 @@ export async function getDispatchModuleFlow(moduleId: string): Promise<DispatchM
     .eq("module_id", moduleId)
     .maybeSingle();
 
-  if (!slot) {
-    if (location?.block_code === "A") {
-      return {kind: "yard_departure", assignment: null};
+  const blockCode = location?.block_code ?? null;
+
+  // Zone A: Vertrek werf only. Ignore RETURNED history for this path.
+  if (blockCode === "A") {
+    if (slot && slot.status !== "RETURNED" && slot.status !== "SHIPPED") {
+      const assignment = await assignmentFromSlot({moduleId, slot});
+      return {kind: "yard_departure", assignment};
     }
+    return {kind: "yard_departure", assignment: null};
+  }
+
+  if (!slot) {
     return {kind: "none"};
   }
 
   const assignment = await assignmentFromSlot({moduleId, slot});
   if (!assignment) {
-    if (location?.block_code === "A") {
-      return {kind: "yard_departure", assignment: null};
-    }
     return {kind: "none"};
   }
 
-  const kind = dispatchFlowKindFromLocation(location?.block_code, slot.status);
+  const kind = dispatchFlowKindFromLocation(blockCode, slot.status);
   if (kind === "none") {
     return {kind: "none"};
   }

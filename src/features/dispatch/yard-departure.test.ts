@@ -15,7 +15,9 @@ describe("Vertrek werf (zone A)", () => {
     assert.equal(dispatchFlowKindFromLocation("A"), "yard_departure");
     assert.equal(dispatchFlowKindFromLocation("A", "PLACED"), "yard_departure");
     assert.equal(dispatchFlowKindFromLocation("A", "ASSIGNED"), "yard_departure");
+    assert.equal(dispatchFlowKindFromLocation("A", "RETURNED"), "yard_departure");
     assert.equal(shouldShowYardDepartureAction("yard_departure", "A"), true);
+    assert.equal(shouldShowYardDepartureAction("returned", "A"), true);
     assert.equal(isYardDepartureBlock("A"), true);
     assert.equal(isYardDepartureBlock("a"), true);
   });

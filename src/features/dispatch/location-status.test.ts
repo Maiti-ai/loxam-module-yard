@@ -35,6 +35,8 @@ describe("dispatch location-derived production status", () => {
     assert.equal(dispatchFlowKindFromLocation("F"), "ready_for_dispatch");
     assert.equal(dispatchFlowKindFromLocation("A"), "yard_departure");
     assert.equal(dispatchFlowKindFromLocation("A", "PLACED"), "yard_departure");
+    assert.equal(dispatchFlowKindFromLocation("A", "RETURNED"), "yard_departure");
+    assert.equal(dispatchFlowKindFromLocation("A", "ASSIGNED"), "yard_departure");
     assert.equal(dispatchFlowKindFromLocation(null, "SHIPPED"), "on_rent");
     assert.equal(dispatchFlowKindFromLocation("D", "RETURNED"), "returned");
   });

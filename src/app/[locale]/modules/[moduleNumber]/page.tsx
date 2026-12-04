@@ -66,18 +66,20 @@ export default async function ModuleDetailPage({
   const {yardModule, photos, typeRecord, intervalMonths, flow} = loaded.data;
   const canMove = roleCan(profile.role, "moveModules");
   const canPhotos = roleCan(profile.role, "managePhotos");
+  const inZoneA = yardModule.location?.blockCode.trim().toUpperCase() === "A";
+  const effectiveKind = inZoneA && flow.kind !== "on_rent" ? "yard_departure" : flow.kind;
   const assignment =
-    flow.kind === "none"
+    effectiveKind === "none"
       ? null
       : "assignment" in flow
         ? flow.assignment
         : null;
   const actionLabel =
-    flow.kind === "yard_departure"
+    effectiveKind === "yard_departure"
       ? t("dispatch.yardDeparture")
-      : flow.kind === "ready_to_ship"
+      : effectiveKind === "ready_to_ship"
         ? t("dispatch.ship")
-        : flow.kind === "on_rent"
+        : effectiveKind === "on_rent"
           ? t("dispatch.return")
           : t("module.move");
 
