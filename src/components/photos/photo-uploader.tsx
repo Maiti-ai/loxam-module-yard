@@ -6,13 +6,19 @@ import {useRouter} from "@/i18n/navigation";
 import {savePhotoMetadataAction} from "@/features/module-photos/actions";
 import {createClient} from "@/lib/supabase/client";
 import {MODULE_PHOTOS_BUCKET, modulePhotoObjectPath} from "@/lib/storage/module-photos";
+import {
+  collectAcceptedModulePhotos,
+  mapWithConcurrency,
+  MODULE_PHOTO_UPLOAD_CONCURRENCY,
+  summarizeBatchPhotoUpload,
+  type AcceptedModulePhoto,
+} from "@/lib/storage/module-photo-batch";
 import {TouchButton} from "@/components/ui/touch-button";
 import {
   STORAGE_UPLOAD_TIMEOUT_MS,
   bytesToMb,
   createLocalPhotoPreviewUrl,
   materializePhotoFile,
-  normalizePhotoMimeType,
   PhotoUploadTimeoutError,
   revokeLocalPhotoPreviewUrl,
   summarizeStorageError,
@@ -20,20 +26,14 @@ import {
   withTimeout,
   type ClientStorageStatus,
   type ClientUploadStage,
-  type ModulePhotoMimeType,
   type PhotoUploadFailureCode,
 } from "@/lib/storage/prepare-module-photo";
 
 type PhotoSource = "camera" | "gallery";
 
-type PendingPhoto = {
-  file: File;
-  mimeType: ModulePhotoMimeType;
+type PendingPhoto = AcceptedModulePhoto & {
   previewUrl: string;
   source: PhotoSource;
-  originalFileName: string;
-  originalMimeType: string;
-  originalByteSize: number;
 };
 
 function logPhotoUpload(event: string, details: Record<string, unknown>) {
@@ -44,93 +44,227 @@ function logPhotoUploadFailure(code: PhotoUploadFailureCode, details: Record<str
   console.error("[photo-upload]", code, details);
 }
 
-export function PhotoUploader({moduleId}: {moduleId: string}) {
-  const t = useTranslations();
-  const router = useRouter();
-  const [caption, setCaption] = useState("");
-  const [pending, setPending] = useState(false);
-  const [pendingPhoto, setPendingPhoto] = useState<PendingPhoto | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [diagnosticCode, setDiagnosticCode] = useState<PhotoUploadFailureCode | null>(null);
-  const [dbDiagnostic, setDbDiagnostic] = useState<{
-    storage: ClientStorageStatus;
-    stage: string | null;
-    serverStage: string | null;
-    thrownName: string | null;
-    dbCode: string | null;
-    dbMessage: string | null;
-    dbDetails: string | null;
-    dbHint: string | null;
-  } | null>(null);
-  const pendingRef = useRef(false);
-  const previewUrlRef = useRef<string | null>(null);
-  const cameraInputRef = useRef<HTMLInputElement>(null);
+async function uploadOnePendingPhoto(input: {
+  moduleId: string;
+  photo: PendingPhoto;
+  caption: string | null;
+}): Promise<{ok: true} | {ok: false; code: PhotoUploadFailureCode}> {
+  const {moduleId, photo, caption} = input;
+  const {file, mimeType, originalFileName, originalMimeType, originalByteSize, source} = photo;
+  let clientStage: ClientUploadStage = "FILE_MATERIALIZE";
+  let storageStatus: ClientStorageStatus = "NOT_STARTED";
 
-  function replacePreviewUrl(nextUrl: string | null) {
-    revokeLocalPhotoPreviewUrl(previewUrlRef.current);
-    previewUrlRef.current = nextUrl;
-  }
-
-  useEffect(() => {
-    return () => {
-      revokeLocalPhotoPreviewUrl(previewUrlRef.current);
-      previewUrlRef.current = null;
-    };
-  }, []);
-
-  function onFile(file: File | undefined, source: PhotoSource) {
-    if (!file || pendingRef.current) {
-      return;
-    }
-
-    const originalFileName = file.name;
-    const originalMimeType = file.type || "";
-    const originalByteSize = file.size;
-    const mimeType = normalizePhotoMimeType(file.type, file.name);
-
-    logPhotoUpload("FILE_SELECTED", {
+  try {
+    const uploadFile = await materializePhotoFile(file, mimeType);
+    logPhotoUpload("MATERIALIZE_OK", {
       source,
       moduleId,
       originalFileName,
       originalMimeType,
       originalByteSize,
       originalSizeMb: bytesToMb(originalByteSize),
+      materializedFileName: uploadFile.name,
       normalizedMimeType: mimeType,
+      materializedByteSize: uploadFile.size,
+      materializedSizeMb: bytesToMb(uploadFile.size),
     });
 
-    if (!mimeType) {
-      logPhotoUploadFailure("UNSUPPORTED_TYPE", {
+    const path = modulePhotoObjectPath(moduleId, uploadFile.name);
+    logPhotoUpload("STORAGE_UPLOAD_START", {
+      source,
+      moduleId,
+      storagePath: path,
+      normalizedMimeType: mimeType,
+      materializedByteSize: uploadFile.size,
+    });
+
+    clientStage = "STORAGE_UPLOAD";
+    const supabase = createClient();
+    const upload = await withTimeout(
+      supabase.storage.from(MODULE_PHOTOS_BUCKET).upload(path, uploadFile, {
+        contentType: mimeType,
+        upsert: false,
+      }),
+      STORAGE_UPLOAD_TIMEOUT_MS,
+    );
+
+    if (upload.error) {
+      storageStatus = "FAILED";
+      const storageError = summarizeStorageError(upload.error);
+      logPhotoUploadFailure("STORAGE_UPLOAD_FAILED", {
         source,
         moduleId,
         originalFileName,
         originalMimeType,
+        normalizedMimeType: mimeType,
         originalByteSize,
+        materializedByteSize: uploadFile.size,
+        storagePath: path,
+        storageError,
+        storage: storageStatus,
+        stage: clientStage,
       });
-      setDiagnosticCode("UNSUPPORTED_TYPE");
-      setError(t("errors.UPLOAD_FAILED"));
-      return;
+      return {ok: false, code: "STORAGE_UPLOAD_FAILED"};
     }
 
-    const previewUrl = createLocalPhotoPreviewUrl(file);
-    replacePreviewUrl(previewUrl);
-    setError(null);
-    setDiagnosticCode(null);
-    setDbDiagnostic(null);
-    setPendingPhoto({
-      file,
-      mimeType,
-      previewUrl,
+    storageStatus = "SUCCESS";
+    logPhotoUpload("STORAGE_UPLOAD_OK", {
       source,
-      originalFileName,
-      originalMimeType,
-      originalByteSize,
+      moduleId,
+      storagePath: path,
+      materializedByteSize: uploadFile.size,
+      storage: storageStatus,
     });
-    logPhotoUpload("PREVIEW_READY", {
+
+    clientStage = "METADATA_ACTION";
+    const saved = await savePhotoMetadataAction({
+      moduleId,
+      storagePath: path,
+      fileName: uploadFile.name,
+      mimeType,
+      byteSize: uploadFile.size,
+      caption,
+    });
+
+    if (!saved.ok) {
+      logPhotoUploadFailure("METADATA_SAVE_FAILED", {
+        source,
+        moduleId,
+        storagePath: path,
+        fileName: uploadFile.name,
+        mimeType,
+        byteSize: uploadFile.size,
+        actionCode: saved.code,
+        storage: storageStatus,
+        stage: clientStage,
+        serverStage: saved.serverStage ?? saved.stage ?? "NONE",
+        thrownName: saved.thrownName ?? "NONE",
+        dbCode: saved.dbCode ?? null,
+        dbMessage: saved.dbMessage ?? null,
+        insertReached: saved.insertReached ?? false,
+        insertSucceeded: saved.insertSucceeded ?? false,
+      });
+      return {ok: false, code: "METADATA_SAVE_FAILED"};
+    }
+
+    logPhotoUpload("METADATA_SAVE_OK", {
+      source,
+      moduleId,
+      storagePath: path,
+      storage: storageStatus,
+    });
+    return {ok: true};
+  } catch (caught) {
+    const thrown = summarizeThrownException(caught);
+    const code: PhotoUploadFailureCode =
+      caught instanceof PhotoUploadTimeoutError
+        ? "STORAGE_UPLOAD_TIMEOUT"
+        : clientStage === "FILE_MATERIALIZE"
+          ? "MATERIALIZE_FAILED"
+          : clientStage === "STORAGE_UPLOAD"
+            ? "STORAGE_UPLOAD_FAILED"
+            : "METADATA_SAVE_FAILED";
+    logPhotoUploadFailure(code, {
       source,
       moduleId,
       originalFileName,
-      originalByteSize,
+      originalMimeType,
       normalizedMimeType: mimeType,
+      originalByteSize,
+      storage: storageStatus,
+      stage: clientStage,
+      thrownName: thrown.thrownName,
+      thrownMessage: thrown.thrownMessage,
+    });
+    return {ok: false, code};
+  }
+}
+
+export function PhotoUploader({moduleId}: {moduleId: string}) {
+  const t = useTranslations();
+  const router = useRouter();
+  const [caption, setCaption] = useState("");
+  const [pending, setPending] = useState(false);
+  const [pendingPhotos, setPendingPhotos] = useState<PendingPhoto[]>([]);
+  const [progress, setProgress] = useState<{done: number; total: number} | null>(null);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [diagnosticCode, setDiagnosticCode] = useState<PhotoUploadFailureCode | null>(null);
+  const pendingRef = useRef(false);
+  const previewUrlsRef = useRef<string[]>([]);
+  const cameraInputRef = useRef<HTMLInputElement>(null);
+
+  function replacePreviewUrls(nextUrls: string[]) {
+    for (const url of previewUrlsRef.current) {
+      revokeLocalPhotoPreviewUrl(url);
+    }
+    previewUrlsRef.current = nextUrls;
+  }
+
+  useEffect(() => {
+    return () => {
+      for (const url of previewUrlsRef.current) {
+        revokeLocalPhotoPreviewUrl(url);
+      }
+      previewUrlsRef.current = [];
+    };
+  }, []);
+
+  function clearPendingSelection() {
+    replacePreviewUrls([]);
+    setPendingPhotos([]);
+  }
+
+  function onFiles(fileList: FileList | null, source: PhotoSource) {
+    if (!fileList?.length || pendingRef.current) {
+      return;
+    }
+
+    const selected =
+      source === "camera" ? [fileList[0]].filter((file): file is File => Boolean(file)) : Array.from(fileList);
+
+    logPhotoUpload("FILES_SELECTED", {
+      source,
+      moduleId,
+      selectedCount: selected.length,
+    });
+
+    const {accepted, rejected} = collectAcceptedModulePhotos(selected);
+    if (accepted.length === 0) {
+      const reason = rejected[0]?.reason ?? "UNSUPPORTED_TYPE";
+      logPhotoUploadFailure(reason === "FILE_TOO_LARGE" ? "UNSUPPORTED_TYPE" : "UNSUPPORTED_TYPE", {
+        source,
+        moduleId,
+        rejected: rejected.map((item) => item.originalFileName),
+        reason,
+      });
+      setDiagnosticCode("UNSUPPORTED_TYPE");
+      setError(
+        reason === "FILE_TOO_LARGE" ? t("photos.fileTooLarge") : t("errors.UPLOAD_FAILED"),
+      );
+      setStatusMessage(null);
+      return;
+    }
+
+    const nextPending: PendingPhoto[] = accepted.map((item) => ({
+      ...item,
+      previewUrl: createLocalPhotoPreviewUrl(item.file),
+      source,
+    }));
+    replacePreviewUrls(nextPending.map((item) => item.previewUrl));
+    setError(null);
+    setDiagnosticCode(null);
+    setStatusMessage(
+      rejected.length > 0
+        ? t("photos.someSkipped", {skipped: rejected.length, selected: selected.length})
+        : null,
+    );
+    setPendingPhotos(nextPending);
+    logPhotoUpload("PREVIEW_READY", {
+      source,
+      moduleId,
+      acceptedCount: nextPending.length,
+      rejectedCount: rejected.length,
     });
   }
 
@@ -139,9 +273,9 @@ export function PhotoUploader({moduleId}: {moduleId: string}) {
       return;
     }
 
-    const reopenCamera = pendingPhoto?.source === "camera";
-    replacePreviewUrl(null);
-    setPendingPhoto(null);
+    const reopenCamera = pendingPhotos.length === 1 && pendingPhotos[0]?.source === "camera";
+    clearPendingSelection();
+    setStatusMessage(null);
     logPhotoUpload("PREVIEW_DISCARDED", {moduleId, reopenCamera});
     if (reopenCamera) {
       cameraInputRef.current?.click();
@@ -149,8 +283,8 @@ export function PhotoUploader({moduleId}: {moduleId: string}) {
   }
 
   async function onSave() {
-    const selected = pendingPhoto;
-    if (!selected || pendingRef.current) {
+    const selected = pendingPhotos;
+    if (selected.length === 0 || pendingRef.current) {
       return;
     }
 
@@ -158,194 +292,59 @@ export function PhotoUploader({moduleId}: {moduleId: string}) {
     setPending(true);
     setError(null);
     setDiagnosticCode(null);
-    setDbDiagnostic(null);
+    setStatusMessage(null);
+    setProgress({done: 0, total: selected.length});
 
-    const {file, mimeType, originalFileName, originalMimeType, originalByteSize, source} = selected;
-    let clientStage: ClientUploadStage = "FILE_MATERIALIZE";
-    let storageStatus: ClientStorageStatus = "NOT_STARTED";
-    try {
-      clientStage = "FILE_MATERIALIZE";
-      const uploadFile = await materializePhotoFile(file, mimeType);
-      logPhotoUpload("MATERIALIZE_OK", {
-        source,
-        moduleId,
-        originalFileName,
-        originalMimeType,
-        originalByteSize,
-        originalSizeMb: bytesToMb(originalByteSize),
-        materializedFileName: uploadFile.name,
-        normalizedMimeType: mimeType,
-        materializedByteSize: uploadFile.size,
-        materializedSizeMb: bytesToMb(uploadFile.size),
-      });
+    const captionValue = caption.trim() || null;
+    let completed = 0;
 
-      const path = modulePhotoObjectPath(moduleId, uploadFile.name);
-      logPhotoUpload("STORAGE_UPLOAD_START", {
-        source,
-        moduleId,
-        storagePath: path,
-        normalizedMimeType: mimeType,
-        materializedByteSize: uploadFile.size,
-      });
-
-      clientStage = "STORAGE_UPLOAD";
-      const supabase = createClient();
-      const upload = await withTimeout(
-        supabase.storage.from(MODULE_PHOTOS_BUCKET).upload(path, uploadFile, {
-          contentType: mimeType,
-          upsert: false,
-        }),
-        STORAGE_UPLOAD_TIMEOUT_MS,
-      );
-
-      if (upload.error) {
-        storageStatus = "FAILED";
-        const storageError = summarizeStorageError(upload.error);
-        logPhotoUploadFailure("STORAGE_UPLOAD_FAILED", {
-          source,
+    const results = await mapWithConcurrency(
+      selected,
+      MODULE_PHOTO_UPLOAD_CONCURRENCY,
+      async (photo) => {
+        const result = await uploadOnePendingPhoto({
           moduleId,
-          originalFileName,
-          originalMimeType,
-          normalizedMimeType: mimeType,
-          originalByteSize,
-          materializedByteSize: uploadFile.size,
-          storagePath: path,
-          storageError,
-          storage: storageStatus,
-          stage: clientStage,
+          photo,
+          caption: captionValue,
         });
-        setDiagnosticCode("STORAGE_UPLOAD_FAILED");
-        setDbDiagnostic({
-          storage: storageStatus,
-          stage: clientStage,
-          serverStage: "NONE",
-          thrownName: "NONE",
-          dbCode: "NONE",
-          dbMessage: storageError.message ?? storageError.code ?? null,
-          dbDetails: null,
-          dbHint: null,
-        });
-        setError(t("errors.UPLOAD_FAILED"));
-        return;
-      }
+        completed += 1;
+        setProgress({done: completed, total: selected.length});
+        return result;
+      },
+    );
 
-      storageStatus = "SUCCESS";
-      logPhotoUpload("STORAGE_UPLOAD_OK", {
-        source,
-        moduleId,
-        storagePath: path,
-        materializedByteSize: uploadFile.size,
-        storage: storageStatus,
-      });
-      logPhotoUpload("METADATA_SAVE_START", {
-        source,
-        moduleId,
-        storagePath: path,
-        fileName: uploadFile.name,
-        mimeType,
-        byteSize: uploadFile.size,
-        storage: storageStatus,
-      });
+    const summary = summarizeBatchPhotoUpload(results);
+    clearPendingSelection();
+    setCaption("");
+    setProgress(null);
 
-      clientStage = "METADATA_ACTION";
-      const saved = await savePhotoMetadataAction({
-        moduleId,
-        storagePath: path,
-        fileName: uploadFile.name,
-        mimeType,
-        byteSize: uploadFile.size,
-        caption: caption.trim() || null,
-      });
-
-      if (!saved.ok) {
-        logPhotoUploadFailure("METADATA_SAVE_FAILED", {
-          source,
-          moduleId,
-          storagePath: path,
-          fileName: uploadFile.name,
-          mimeType,
-          byteSize: uploadFile.size,
-          actionCode: saved.code,
-          storage: storageStatus,
-          stage: clientStage,
-          serverStage: saved.serverStage ?? saved.stage ?? "NONE",
-          thrownName: saved.thrownName ?? "NONE",
-          dbCode: saved.dbCode ?? null,
-          dbMessage: saved.dbMessage ?? null,
-          dbDetails: saved.dbDetails ?? null,
-          dbHint: saved.dbHint ?? null,
-          insertReached: saved.insertReached ?? false,
-          insertSucceeded: saved.insertSucceeded ?? false,
-        });
-        setDiagnosticCode("METADATA_SAVE_FAILED");
-        setDbDiagnostic({
-          storage: storageStatus,
-          stage: clientStage,
-          serverStage: saved.serverStage ?? saved.stage ?? "NONE",
-          thrownName: saved.thrownName ?? "NONE",
-          dbCode: saved.dbCode ? saved.dbCode : "NONE",
-          dbMessage: saved.dbMessage ?? null,
-          dbDetails: saved.dbDetails ?? null,
-          dbHint: saved.dbHint ?? null,
-        });
-        setError(t(`errors.${saved.code}`));
-        return;
-      }
-
-      logPhotoUpload("METADATA_SAVE_OK", {
-        source,
-        moduleId,
-        storagePath: path,
-        storage: storageStatus,
-      });
-      clientStage = "UI_REFRESH";
-      replacePreviewUrl(null);
-      setPendingPhoto(null);
-      setCaption("");
+    if (summary.succeeded > 0) {
       router.refresh();
-    } catch (caught) {
-      const thrown = summarizeThrownException(caught);
-      const code: PhotoUploadFailureCode =
-        caught instanceof PhotoUploadTimeoutError
-          ? "STORAGE_UPLOAD_TIMEOUT"
-          : clientStage === "FILE_MATERIALIZE"
-            ? "MATERIALIZE_FAILED"
-            : clientStage === "STORAGE_UPLOAD"
-              ? "STORAGE_UPLOAD_FAILED"
-              : "METADATA_SAVE_FAILED";
-      if (clientStage === "STORAGE_UPLOAD" && storageStatus !== "SUCCESS") {
-        storageStatus = "FAILED";
-      }
-      logPhotoUploadFailure(code, {
-        source,
-        moduleId,
-        originalFileName,
-        originalMimeType,
-        normalizedMimeType: mimeType,
-        originalByteSize,
-        storage: storageStatus,
-        stage: clientStage,
-        thrownName: thrown.thrownName,
-        thrownMessage: thrown.thrownMessage,
-        thrownStack: thrown.thrownStack,
-      });
-      setDiagnosticCode(code);
-      setDbDiagnostic({
-        storage: storageStatus,
-        stage: clientStage,
-        serverStage: "NONE",
-        thrownName: thrown.thrownName,
-        dbCode: "NONE",
-        dbMessage: thrown.thrownMessage,
-        dbDetails: null,
-        dbHint: null,
-      });
-      setError(t("errors.UPLOAD_FAILED"));
-    } finally {
-      pendingRef.current = false;
-      setPending(false);
     }
+
+    if (summary.failed === 0) {
+      setStatusMessage(
+        summary.total === 1
+          ? t("photos.addedOne")
+          : t("photos.addedMany", {count: summary.succeeded}),
+      );
+    } else if (summary.succeeded === 0) {
+      setDiagnosticCode("STORAGE_UPLOAD_FAILED");
+      setError(t("errors.UPLOAD_FAILED"));
+      setStatusMessage(null);
+    } else {
+      setStatusMessage(
+        t("photos.addedPartial", {ok: summary.succeeded, total: summary.total}),
+      );
+      setError(t("photos.someFailed", {failed: summary.failed}));
+    }
+
+    pendingRef.current = false;
+    setPending(false);
   }
+
+  const multi = pendingPhotos.length > 1;
+  const primaryPreview = pendingPhotos[0] ?? null;
 
   return (
     <form className="space-y-3" onSubmit={(event) => event.preventDefault()}>
@@ -367,7 +366,7 @@ export function PhotoUploader({moduleId}: {moduleId: string}) {
         disabled={pending}
         className="sr-only"
         onChange={(event) => {
-          void onFile(event.target.files?.[0], "camera");
+          onFiles(event.target.files, "camera");
           event.target.value = "";
         }}
       />
@@ -375,23 +374,47 @@ export function PhotoUploader({moduleId}: {moduleId: string}) {
         id="module-photo-gallery"
         type="file"
         accept="image/jpeg,image/png,image/webp"
+        multiple
         disabled={pending}
         className="sr-only"
         onChange={(event) => {
-          void onFile(event.target.files?.[0], "gallery");
+          onFiles(event.target.files, "gallery");
           event.target.value = "";
         }}
       />
-      {pendingPhoto ? (
+      {pendingPhotos.length > 0 ? (
         <div className="space-y-3">
-          <div className="overflow-hidden border-2 border-loxam-black bg-loxam-paper">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={pendingPhoto.previewUrl}
-              alt=""
-              className="mx-auto block h-auto max-h-[min(60vh,28rem)] w-full max-w-full object-contain"
-            />
-          </div>
+          {multi ? (
+            <>
+              <p className="text-sm font-black uppercase tracking-wide text-loxam-muted">
+                {t("photos.selectedCount", {count: pendingPhotos.length})}
+              </p>
+              <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
+                {pendingPhotos.map((photo) => (
+                  <div
+                    key={photo.previewUrl}
+                    className="overflow-hidden border-2 border-loxam-black bg-loxam-paper"
+                  >
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={photo.previewUrl}
+                      alt=""
+                      className="aspect-square h-auto w-full object-cover"
+                    />
+                  </div>
+                ))}
+              </div>
+            </>
+          ) : primaryPreview ? (
+            <div className="overflow-hidden border-2 border-loxam-black bg-loxam-paper">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={primaryPreview.previewUrl}
+                alt=""
+                className="mx-auto block h-auto max-h-[min(60vh,28rem)] w-full max-w-full object-contain"
+              />
+            </div>
+          ) : null}
           <TouchButton
             variant="secondary"
             className="min-h-20 text-xl"
@@ -401,7 +424,16 @@ export function PhotoUploader({moduleId}: {moduleId: string}) {
             {t("photos.retake")}
           </TouchButton>
           <TouchButton className="min-h-20 text-xl" disabled={pending} onClick={() => void onSave()}>
-            {pending ? t("photos.uploading") : t("photos.save")}
+            {pending
+              ? progress
+                ? t("photos.uploadingProgress", {
+                    done: progress.done,
+                    total: progress.total,
+                  })
+                : t("photos.uploading")
+              : multi
+                ? t("photos.saveMany", {count: pendingPhotos.length})
+                : t("photos.save")}
           </TouchButton>
         </div>
       ) : (
@@ -424,6 +456,9 @@ export function PhotoUploader({moduleId}: {moduleId: string}) {
           </label>
         </>
       )}
+      {statusMessage ? (
+        <p className="text-sm font-bold text-loxam-black">{statusMessage}</p>
+      ) : null}
       {error ? (
         <div>
           <p className="text-sm font-bold text-loxam-occupied">{error}</p>
@@ -431,35 +466,6 @@ export function PhotoUploader({moduleId}: {moduleId: string}) {
             <p className="mt-1 text-xs font-bold uppercase tracking-wide text-loxam-muted">
               Code: {diagnosticCode}
             </p>
-          ) : null}
-          {dbDiagnostic ? (
-            <>
-              <p className="mt-1 break-all text-xs font-bold text-loxam-muted">
-                Storage: {dbDiagnostic.storage}
-              </p>
-              <p className="mt-1 break-all text-xs font-bold text-loxam-muted">
-                Stage: {dbDiagnostic.stage ?? "NONE"}
-              </p>
-              <p className="mt-1 break-all text-xs font-bold text-loxam-muted">
-                Server: {dbDiagnostic.serverStage ?? "NONE"}
-              </p>
-              <p className="mt-1 break-all text-xs font-bold text-loxam-muted">
-                DB: {dbDiagnostic.dbCode ?? "NONE"}
-              </p>
-              {dbDiagnostic.dbMessage ? (
-                <p className="mt-1 break-all text-xs text-loxam-muted">
-                  Message: {dbDiagnostic.dbMessage}
-                </p>
-              ) : null}
-            </>
-          ) : null}
-          {dbDiagnostic?.dbDetails ? (
-            <p className="mt-1 break-all text-xs text-loxam-muted">
-              DETAILS: {dbDiagnostic.dbDetails}
-            </p>
-          ) : null}
-          {dbDiagnostic?.dbHint ? (
-            <p className="mt-1 break-all text-xs text-loxam-muted">HINT: {dbDiagnostic.dbHint}</p>
           ) : null}
         </div>
       ) : null}
